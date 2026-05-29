@@ -1,0 +1,175 @@
+---
+title: "MidtermProject"
+author: "Myles Sartor"
+date: "2025-03-31"
+output:
+  html_document:
+    df_print: paged
+---
+
+```{r setup, include=FALSE}
+library(ggplot2)
+library(dplyr)
+library(tidyverse)
+library(COVID19)
+library(viridis)
+library(ggthemes)
+library(pheatmap)
+library(maps)
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## Project Explanatory Data Analysis (COVID-19)
+
+Plot analysis in slides!
+
+
+```{r echo = TRUE}
+
+
+######### USA Plots
+
+
+# PLOT NUMBER ONE
+
+# Load US-level 2 data (by state)
+us_df <- covid19(country = "United States", level = 2)
+
+# Filter from 2020 to present 
+top_states <- us_df %>%
+  group_by(administrative_area_level_2) %>%
+  summarize(max_deaths = max(deaths, na.rm = TRUE)) %>% # max() function used to account for cumulative death count
+  slice_max(max_deaths, n = 6) %>%
+  pull(administrative_area_level_2) # getting names of states with highest death counts
+
+ggplot(us_df %>% filter(administrative_area_level_2 %in% top_states), # filter top 6 state names
+       aes(x = date, y = deaths / 1e3)) +
+  geom_line(color = "red", na.rm = TRUE) +
+  facet_wrap(~ administrative_area_level_2, scales = "free_y") + # faceting on admin level 2 and adjust y-axis to the range of that specific state's data
+  labs(title = "COVID-19 Deaths in Top 6 U.S. States", x = "Date", y = "Deaths (thousands)") + theme_minimal()
+
+# PLOT NUMBER TWO
+
+
+string_df <- us_df %>%
+  filter(date == as.Date("2021-12-31")) %>% # filter to obtain data up to December 31st in 2021
+  select(administrative_area_level_2, confirmed, stringency_index, population) # selecting states, their confirmed cases, their stringency index, and their populations
+
+ggplot(string_df, aes(x = stringency_index, y = confirmed / 1e5, size = population / 1e6)) + # y-axis confirmed cases per 100,000, and sized population dots per 1,000,000
+  geom_point(alpha = 0.5, color = "purple", na.rm = TRUE) +
+  labs(title = "Stringency vs. Total Confirmed Cases (2020-2021)", x = "Stringency Index", y = "Confirmed Cases (per 100k)", size = "Population (millions)") + theme_minimal()
+
+# PLOT NUMBER THREE
+
+testing_df <- us_df %>%
+  group_by(administrative_area_level_2) %>% # eliminating warning messages and grouping by state level
+  summarize(tests_per_capita = max(tests, na.rm = TRUE) / max(population, na.rm = TRUE)) %>% # max function accounts for cumulative data, dividing by population to make it per capita
+  slice_max(tests_per_capita, n = 10)
+
+ggplot(testing_df, aes(x = reorder(administrative_area_level_2, tests_per_capita), y = tests_per_capita)) + # sorting state order by tests per capita 
+  geom_col(fill = "blue") +
+  coord_flip() + # put bars sideways to make it easier to see relationship
+  labs(title = "Top 10 U.S. States by COVID-19 Testing Per Capita", x = "", y = "Tests per Person") + theme_minimal()
+
+
+
+
+
+
+```
+
+```{r echo = TRUE}
+
+######### Top 5 Worst Countries plot 
+
+
+# PLOT NUMBEER FOUR
+countries <- c("Peru", "Brazil", "United States", "United Kingdom", "Italy") # 5 countries with notoriously bad COVID-19 statistics 
+df <- covid19(countries = countries, level = 1, start = "2020-01-01") # Starting from 2020, on the country level (admin level 1)
+
+# Calculate deaths per 100k people over time
+df_deaths <- df %>%
+  filter(!is.na(deaths), !is.na(population)) %>% # get rid of missing values
+  mutate(deaths_per_100k = (deaths / population) * 100000) %>% # creating new variable for death per 100,000 people
+  filter(is.finite(deaths_per_100k), administrative_area_level_1 %in% countries) # filter to finite values only to eliminate room for error (no zero cells)
+
+# Renaming column
+df_deaths <- df_deaths %>%
+  rename(Country = administrative_area_level_1) # Renaming column name to "Country" for legend in plot to make sense
+
+# Plot density of deaths per 100k people
+ggplot(df_deaths, aes(x = deaths_per_100k, fill = Country, color = Country)) + geom_density(alpha = 0.4) + 
+labs(title = "COVID-19 Deaths by Country", x = "Deaths (per 100k)", y = "Density") + theme_minimal() + scale_fill_brewer(palette = "Set2") + scale_color_brewer(palette = "Set2")
+```
+
+```{r echo = TRUE}
+
+######### Geospatial USA Plot
+
+# PLOT NUMBER FIVE
+
+# Get map data for US states
+us_states_map <- map_data("state")
+
+# Filtering us_df for latest vaccination data per state
+vaccine_df <- us_df %>%
+  filter(!is.na(people_vaccinated), !is.na(population)) %>% # Removing missing values and warnings
+  group_by(state = tolower(administrative_area_level_2)) %>% # group by state and make us_df lowercase names so that they match up with the names from map_data (which are lowercase)
+  filter(date == max(date)) %>% # obtain the latest vaccination data from each state 
+  mutate(vaccine_rate = (people_vaccinated / population) * 100) # make new variable for calculation of vaccine rates
+
+# Joining vaccine rate data frame with US map data
+map_data_vaccine <- left_join(us_states_map, vaccine_df, by = c("region" = "state"))
+
+# Plot
+ggplot(map_data_vaccine, aes(x = long, y = lat, group = group, fill = vaccine_rate)) +
+  geom_polygon(color = "white") +
+  scale_fill_gradient(low = "lightblue", high = "darkgreen", name = "% Vaccinated") +
+  coord_equal(1.2) +
+  labs(title = "COVID-19 Vaccination Rates by U.S. State", fill = "% Vaccinated") + theme_minimal() + theme_map()
+```
+
+```{r echo = TRUE}
+
+######### Europe Plot
+
+# PLOT NUMBER SIX
+
+# List of selected European countries 
+selected_countries <- c("DEU", "FRA", "ITA", "ESP", "CHE")  # Germany, France, Italy, Spain, Switzerland (country codes)
+
+# Filtering the original data frame for selected European countries
+european_data <- df %>%
+  filter(iso_alpha_3 %in% selected_countries) 
+
+# Creating a box plot with color by country
+ggplot(european_data, aes(x = iso_alpha_3, y = icu, fill = iso_alpha_3)) +
+  geom_boxplot(outlier.size = 2, alpha = 0.5, na.rm = TRUE) + # eliminating warning message
+  scale_fill_manual(values = c("DEU" = "lightblue", "FRA" = "darkgreen", "ITA" = "red", "ESP" = "purple", "CHE" = "yellow")) +  # Set custom colors
+  labs(title = "Distribution of ICU Patients in European Countries", x = "Country", y = "ICU Patients") + theme_minimal() + theme(legend.position = "none") 
+  
+
+```
+
+```{r echo = TRUE}
+
+######### Asian Plot
+
+# PLOT NUMBER SEVEN
+
+# List of selected Asian countries 
+selected_asian_countries <- c("JPN", "CHN", "TWN", "KOR", "IND")  # Japan, China, Taiwan, South Korea, India (country codes)
+  
+  # Filtering the original data frame for selected Asian countries
+  asian_data <- df %>%
+    filter(iso_alpha_3 %in% selected_asian_countries) 
+
+  # Creating the violin plot for testing policy in each country
+  ggplot(asian_data, aes(x = iso_alpha_3, y = testing_policy, fill = iso_alpha_3)) +
+    geom_violin(trim = FALSE, scale = "area", na.rm = TRUE) +  # Create a violin plot with scaled areas
+    scale_fill_manual(values = c("JPN" = "red", "CHN" = "green", "TWN" = "blue", "KOR" = "orange", "IND" = "darkorange4")) +  # Custom colors
+    labs(title = "Distribution of Testing Policy in Asian Countries", x = "Country", y = "Testing Policy") + theme_minimal() + theme(legend.position = "none")
+```
+
+
+
